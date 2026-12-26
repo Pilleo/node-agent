@@ -190,12 +190,12 @@ func TestEventHandlerFactory_DNSDedupKeepsDistinctResponseCodes(t *testing.T) {
 
 func TestComputeEventDedupKey_DNS(t *testing.T) {
 	ruleOnly := dnsEnriched("c1", true, utils.DNSPktTypeQuery, "a.exfil.example.", 0, 1)
-	key, ttl, ok := computeEventDedupKey(ruleOnly)
+	key, ttl, ok := computeEventDedupKey(ruleOnly, false)
 	require.True(t, ok)
 	assert.Equal(t, dedupTTLDNS, ttl)
 	assert.NotZero(t, key)
 
 	answered := dnsEnriched("c1", false, utils.DNSPktTypeResponse, "example.com.", 1, 1)
-	_, _, ok = computeEventDedupKey(answered)
+	_, _, ok = computeEventDedupKey(answered, false)
 	assert.False(t, ok, "answered responses are not deduplicated")
 }

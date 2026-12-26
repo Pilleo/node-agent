@@ -41,3 +41,9 @@ type Enricher interface {
 type SyscallFlushRegistrar interface {
 	SetSyscallFlusherWithContext(flush func(context.Context) error)
 }
+
+// EnrichedCallStackReporter optionally records an IdentifiedCallStack together
+// with the runtime CallStackSymbols it references as a single atomic unit.
+type EnrichedCallStackReporter interface {
+	ReportEnrichedCallStack(containerID string, callStack *v1beta1.IdentifiedCallStack, symbols map[string]v1beta1.CallStackSymbol)
+}

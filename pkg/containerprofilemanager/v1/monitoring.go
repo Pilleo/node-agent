@@ -320,6 +320,7 @@ func (cpm *ContainerProfileManager) saveContainerProfile(watchedContainer *objec
 			Endpoints:            containerData.getEndpoints(),
 			PolicyByRuleId:       containerData.getRulePolicies(),
 			IdentifiedCallStacks: containerData.getCallStacks(),
+			CallStackSymbols:     containerData.getCallStackSymbols(),
 			Egress:               containerData.getEgressNetworkNeighbors(watchedContainer.ContainerID, container.K8s.Namespace, cpm.k8sClient, cpm.endpointSlices, cpm.dnsResolverClient, cpm.k8sInventory, cpm.k8sObjectCache, forceSend),
 			Ingress:              containerData.getIngressNetworkNeighbors(watchedContainer.ContainerID, container.K8s.Namespace, cpm.k8sClient, cpm.endpointSlices, cpm.dnsResolverClient, cpm.k8sInventory, cpm.k8sObjectCache, forceSend),
 			LabelSelector: metav1.LabelSelector{
@@ -338,6 +339,7 @@ func (cpm *ContainerProfileManager) saveContainerProfile(watchedContainer *objec
 		len(containerProfile.Spec.Endpoints) == 0 &&
 		len(containerProfile.Spec.PolicyByRuleId) == 0 &&
 		len(containerProfile.Spec.IdentifiedCallStacks) == 0 &&
+		len(containerProfile.Spec.CallStackSymbols) == 0 &&
 		len(containerProfile.Spec.Egress) == 0 &&
 		len(containerProfile.Spec.Ingress) == 0 {
 		containerData.emptyEvents()

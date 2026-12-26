@@ -167,5 +167,38 @@ func CalculateSHA256CallStackHash(callStack v1beta1.IdentifiedCallStack) string 
 	// Process the entire call stack - no need for nil check since Root is a value type
 	processNode(callStack.CallStack.Root)
 
+	if ctx := callStack.Context; ctx != nil {
+		var flags []string
+		if len(ctx.OpenFlags) > 0 {
+			flags = slices.Clone(ctx.OpenFlags)
+			slices.Sort(flags)
+			flags = slices.Compact(flags)
+			// Drop empty flags to match storage normalizeContext.
+			filtered := flags[:0]
+			for _, f := range flags {
+				if f != "" {
+					filtered = append(filtered, f)
+				}
+			}
+			flags = filtered
+		}
+		// Treat an all-empty non-nil context identically to nil (matching storage normalizeContext).
+		if ctx.Syscall != "" || ctx.Path != "" || len(flags) > 0 || ctx.NetProto != "" || ctx.Endpoint != "" {
+			hash.Write([]byte{0})
+			hash.Write([]byte(ctx.Syscall))
+			hash.Write([]byte{0})
+			hash.Write([]byte(ctx.Path))
+			hash.Write([]byte{0})
+			for _, flag := range flags {
+				hash.Write([]byte(flag))
+				hash.Write([]byte{0})
+			}
+			hash.Write([]byte{0})
+			hash.Write([]byte(ctx.NetProto))
+			hash.Write([]byte{0})
+			hash.Write([]byte(ctx.Endpoint))
+		}
+	}
+
 	return hex.EncodeToString(hash.Sum(nil))
 }

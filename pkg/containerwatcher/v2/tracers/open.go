@@ -9,6 +9,7 @@ import (
 	"github.com/inspektor-gadget/inspektor-gadget/pkg/operators"
 	ocihandler "github.com/inspektor-gadget/inspektor-gadget/pkg/operators/oci-handler"
 	"github.com/inspektor-gadget/inspektor-gadget/pkg/operators/simple"
+	"github.com/inspektor-gadget/inspektor-gadget/pkg/operators/ustack"
 	"github.com/inspektor-gadget/inspektor-gadget/pkg/runtime"
 	"github.com/kubescape/go-logger"
 	"github.com/kubescape/go-logger/helpers"
@@ -56,16 +57,20 @@ func NewOpenTracer(
 
 // Start initializes and starts the open tracer
 func (ot *OpenTracer) Start(ctx context.Context) error {
+	dataOperators := []operators.DataOperator{
+		ot.kubeManager,
+		ocihandler.OciHandler, // pass singleton instance of the oci-handler
+		ot.eventOperator(),
+	}
+	if callStackTracingActive(ot.cfg) {
+		dataOperators = append(dataOperators, &ustack.Operator{})
+	}
 	ot.gadgetCtx = gadgetcontext.New(
 		ctx,
 		// This is the image that contains the gadget we want to run.
 		openImageName,
 		// List of operators that will be run with the gadget
-		gadgetcontext.WithDataOperators(
-			ot.kubeManager,
-			ocihandler.OciHandler, // pass singleton instance of the oci-handler
-			ot.eventOperator(),
-		),
+		gadgetcontext.WithDataOperators(dataOperators...),
 		gadgetcontext.WithName(openTraceName),
 		gadgetcontext.WithOrasReadonlyTarget(ot.ociStore),
 	)
@@ -141,6 +146,13 @@ func (ot *OpenTracer) handleEvent(event utils.OpenEvent, syscalls []uint64) {
 	}
 }
 
+// callStackTracingActive reports whether user-space stack collection should be
+// attached to trace_open. Application profiling is required so runtime-detection-only
+// deployments never pay eBPF stack-walk or symbolization overhead.
+func callStackTracingActive(cfg config.Config) bool {
+	return cfg.EnableCallStackTracing && cfg.EnableApplicationProfile
+}
+
 // openGadgetParams returns the trace_open gadget parameters. A non-zero
 // OpenEventsBufferBytes sets the open event ring buffer size; 0 keeps the
 // gadget default (256 KiB).
@@ -150,6 +162,14 @@ func openGadgetParams(cfg config.Config) map[string]string {
 	}
 	if cfg.OpenEventsBufferBytes != 0 {
 		params["operator.oci.ebpf.events_max_entries"] = strconv.FormatInt(cfg.OpenEventsBufferBytes, 10)
+	}
+	if callStackTracingActive(cfg) {
+		params["operator.oci.ebpf.collect_ustack"] = "true"
+		symbolizers := "symtab"
+		if normalized, err := config.NormalizeCallStackSymbolizers(cfg.CallStackSymbolizers); err == nil {
+			symbolizers = normalized
+		}
+		params["operator.ustack.symbolizers"] = symbolizers
 	}
 	return params
 }

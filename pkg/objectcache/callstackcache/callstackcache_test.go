@@ -394,3 +394,25 @@ func TestCallStackSearchTreeMultipleCallIDs(t *testing.T) {
 		t.Error("Incorrect frame in second stack")
 	}
 }
+
+func TestCallStackSearchTreeMergesSharedCallID(t *testing.T) {
+	tree := NewCallStackSearchTree()
+	stack1 := buildUnifiedStack("shared", [][]struct{ fileID, lineno string }{
+		{{"1", "1"}, {"2", "1"}},
+	})
+	stack2 := buildUnifiedStack("shared", [][]struct{ fileID, lineno string }{
+		{{"1", "1"}, {"3", "2"}},
+	})
+	// Duplicate of stack1 must not double-append.
+	tree.AddCallStack(stack1)
+	tree.AddCallStack(stack2)
+	tree.AddCallStack(stack1)
+
+	paths := tree.PathsByCallID["shared"]
+	if len(paths) != 2 {
+		t.Fatalf("expected 2 merged paths under shared CallID, got %d", len(paths))
+	}
+	if len(tree.Roots["shared"].Children) != 2 {
+		t.Fatalf("expected 2 child branches under shared CallID root, got %d", len(tree.Roots["shared"].Children))
+	}
+}

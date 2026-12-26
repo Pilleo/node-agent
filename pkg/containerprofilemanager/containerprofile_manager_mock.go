@@ -55,6 +55,10 @@ func (a ContainerProfileManagerMock) ReportIdentifiedCallStack(_ string, _ *v1be
 	// noop
 }
 
+func (a ContainerProfileManagerMock) ReportEnrichedCallStack(_ string, _ *v1beta1.IdentifiedCallStack, _ map[string]v1beta1.CallStackSymbol) {
+	// noop
+}
+
 func (a ContainerProfileManagerMock) ReportSymlinkEvent(_ string, _ utils.LinkEvent) {
 	// noop
 }

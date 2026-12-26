@@ -14,6 +14,7 @@ import (
 	"github.com/goradd/maps"
 	"github.com/kubescape/go-logger"
 	"github.com/kubescape/go-logger/helpers"
+	"github.com/kubescape/node-agent/pkg/containerprofilemanager"
 	"github.com/kubescape/node-agent/pkg/utils"
 	"github.com/kubescape/storage/pkg/apis/softwarecomposition/v1beta1"
 	"github.com/kubescape/storage/pkg/registry/file/dynamicpathdetector"
@@ -225,18 +226,32 @@ func (cpm *ContainerProfileManager) ReportFileOpen(containerID string, event uti
 
 		// Check if we already have this open with these flags
 		flags := event.GetFlags()
+		addedSize := 0
 		if opens, ok := data.opens.Load(path); ok && opens.Contains(flags...) {
-			return 0, nil
-		}
-
-		// Add to open map
-		if opens, ok := data.opens.Load(path); ok {
-			opens.Append(flags...)
+			// Still record enriched call stack when a distinct caller opens the
+			// same (path, flags) while learning.
 		} else {
-			data.opens.Set(path, mapset.NewSet(flags...))
+			if opens, ok := data.opens.Load(path); ok {
+				opens.Append(flags...)
+			} else {
+				data.opens.Set(path, mapset.NewSet(flags...))
+			}
+			addedSize += size.Of(path) + size.Of(flags)
 		}
 
-		return size.Of(path) + size.Of(flags), nil
+		if cpm.cfg.EnableCallStackTracing {
+			if ustackEv, ok := event.(interface{ GetUserStackSymbols() []string }); ok {
+				if frames := ustackEv.GetUserStackSymbols(); len(frames) > 0 {
+					// trace_open merges open/openat/openat2 into one event without
+					// exposing the syscall number (consistent with open.go:130).
+					if cs, syms := containerprofilemanager.BuildEnrichedCallStack("openat", path, flags, "", "", frames); cs != nil {
+						addedSize += cpm.recordEnrichedCallStackLocked(containerID, data, cs, syms)
+					}
+				}
+			}
+		}
+
+		return addedSize, nil
 	})
 
 	cpm.logEventError(err, "file open", containerID)
@@ -369,6 +384,90 @@ func (cpm *ContainerProfileManager) ReportIdentifiedCallStack(containerID string
 	})
 
 	cpm.logEventError(err, "callstack", containerID)
+}
+
+// maxPreFlushContextsPerCallID bounds the number of distinct context entries
+// held per CallID in memory before a flush to storage. It is intentionally
+// larger than storage's collapse thresholds (50/100) so dynamic path collapse
+// still triggers after flush while preventing unbounded memory growth.
+const maxPreFlushContextsPerCallID = 256
+
+// recordEnrichedCallStackLocked atomically validates and records callStack and
+// symbols into data. Validation runs before allocating maps so a rejected
+// first event keeps data.isEmpty() == true.
+func (cpm *ContainerProfileManager) recordEnrichedCallStackLocked(containerID string, data *containerData, callStack *v1beta1.IdentifiedCallStack, symbols map[string]v1beta1.CallStackSymbol) int {
+	callStackIdentifier := CalculateSHA256CallStackHash(*callStack)
+	if data.callStacks != nil && data.callStacks.Has(callStackIdentifier) {
+		return 0
+	}
+
+	existingSymLen := 0
+	if data.callStackSymbols != nil {
+		existingSymLen = data.callStackSymbols.Len()
+	}
+	newCount := 0
+	for k := range symbols {
+		if k == "" {
+			logger.L().Debug("Dropping enriched call stack with empty symbol key", helpers.String("containerID", containerID))
+			return 0
+		}
+		if data.callStackSymbols == nil || !data.callStackSymbols.Has(k) {
+			newCount++
+		}
+	}
+	if existingSymLen+newCount > v1beta1.MaxCallStackSymbols {
+		logger.L().Debug("Dropping enriched call stack: MaxCallStackSymbols cap reached",
+			helpers.String("containerID", containerID),
+			helpers.Int("existing", existingSymLen),
+			helpers.Int("new", newCount),
+			helpers.Int("max", v1beta1.MaxCallStackSymbols))
+		return 0
+	}
+
+	if data.callStacks != nil {
+		sameCallID := 0
+		data.callStacks.Range(func(_ string, existing *v1beta1.IdentifiedCallStack) bool {
+			if existing != nil && existing.CallID == callStack.CallID {
+				sameCallID++
+			}
+			return sameCallID < maxPreFlushContextsPerCallID
+		})
+		if sameCallID >= maxPreFlushContextsPerCallID {
+			return 0
+		}
+	}
+
+	if data.callStacks == nil {
+		data.callStacks = &maps.SafeMap[string, *v1beta1.IdentifiedCallStack]{}
+	}
+	if data.callStackSymbols == nil {
+		data.callStackSymbols = &maps.SafeMap[string, v1beta1.CallStackSymbol]{}
+	}
+
+	addedSize := size.Of(callStack)
+	for k, v := range symbols {
+		if !data.callStackSymbols.Has(k) {
+			data.callStackSymbols.Set(k, v)
+			addedSize += size.Of(k) + size.Of(v)
+		}
+	}
+	data.callStacks.Set(callStackIdentifier, callStack)
+	return addedSize
+}
+
+// ReportEnrichedCallStack atomically records an IdentifiedCallStack together with
+// all CallStackSymbols it references under a single container lock.
+// If admitting the new symbols would exceed v1beta1.MaxCallStackSymbols, the entire
+// call stack is rejected so no dangling symbol references are ever recorded.
+func (cpm *ContainerProfileManager) ReportEnrichedCallStack(containerID string, callStack *v1beta1.IdentifiedCallStack, symbols map[string]v1beta1.CallStackSymbol) {
+	if containerID == "" || callStack == nil {
+		return
+	}
+	err := cpm.withContainer(containerID, func(data *containerData) (int, error) {
+		return cpm.recordEnrichedCallStackLocked(containerID, data, callStack, symbols), nil
+	})
+
+	cpm.logEventError(err, "enriched callstack", containerID)
 }
 
 // ReportNetworkEvent reports a network event for a container

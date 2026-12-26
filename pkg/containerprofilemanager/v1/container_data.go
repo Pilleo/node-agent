@@ -28,6 +28,7 @@ func (cd *containerData) emptyEvents() {
 	cd.opens = nil
 	cd.rulePolicies = nil
 	cd.callStacks = nil
+	cd.callStackSymbols = nil
 	if cd.networkFlushForSize {
 		// Pressure flushes only consumed the active batch. Keep untouched pending
 		// peers in place rather than scanning or cloning their growing backlog.
@@ -230,6 +231,19 @@ func (cd *containerData) getCallStacks() []v1beta1.IdentifiedCallStack {
 	})
 
 	return callStacks
+}
+
+// getCallStackSymbols returns a copy of all runtime call stack symbols recorded for this container.
+func (cd *containerData) getCallStackSymbols() map[string]v1beta1.CallStackSymbol {
+	if cd.callStackSymbols == nil || cd.callStackSymbols.Len() == 0 {
+		return nil
+	}
+	out := make(map[string]v1beta1.CallStackSymbol, cd.callStackSymbols.Len())
+	cd.callStackSymbols.Range(func(k string, v v1beta1.CallStackSymbol) bool {
+		out[k] = v
+		return true
+	})
+	return out
 }
 
 // isPrivateIP reports whether a valid address belongs to a private IPv4 or IPv6 range.

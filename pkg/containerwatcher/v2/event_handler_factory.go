@@ -2,6 +2,7 @@ package containerwatcher
 
 import (
 	"context"
+	"hash/fnv"
 	"time"
 
 	mapset "github.com/deckarep/golang-set/v2"
@@ -238,7 +239,10 @@ func NewEventHandlerFactory(
 
 // computeEventDedupKey computes a dedup key and TTL for the given event.
 // Returns shouldDedup=false for event types that must not be deduplicated.
-func computeEventDedupKey(enrichedEvent *events.EnrichedEvent) (key uint64, ttl uint16, shouldDedup bool) {
+// When enableCallStackTracing is true, OpenEventType mixes in a hash of
+// ustack.symbols so distinct call stacks opening the same (path, flags)
+// within the TTL window are not dropped.
+func computeEventDedupKey(enrichedEvent *events.EnrichedEvent, enableCallStackTracing bool) (key uint64, ttl uint16, shouldDedup bool) {
 	event := enrichedEvent.Event
 	mntns := enrichedEvent.MountNamespaceID
 	if mntns == 0 {
@@ -254,7 +258,20 @@ func computeEventDedupKey(enrichedEvent *events.EnrichedEvent) (key uint64, ttl 
 			if ee, ok := event.(utils.EnrichEvent); ok {
 				pid = ee.GetPID()
 			}
-			return dedupcache.ComputeOpenKey(mntns, pid, e.GetPath(), e.GetFlagsRaw()), dedupTTLOpen, true
+			k := dedupcache.ComputeOpenKey(mntns, pid, e.GetPath(), e.GetFlagsRaw())
+			if enableCallStackTracing {
+				if ustackEv, ok := event.(interface{ GetUserStackSymbols() []string }); ok {
+					if frames := ustackEv.GetUserStackSymbols(); len(frames) > 0 {
+						h := fnv.New64a()
+						for _, f := range frames {
+							_, _ = h.Write([]byte(f))
+							_, _ = h.Write([]byte{0})
+						}
+						k ^= h.Sum64() * 0x9e3779b97f4a7c15
+					}
+				}
+			}
+			return k, dedupTTLOpen, true
 		}
 	case utils.NetworkEventType:
 		if e, ok := event.(utils.NetworkEvent); ok {
@@ -399,7 +416,7 @@ func (ehf *EventHandlerFactory) ProcessEvent(enrichedEvent *events.EnrichedEvent
 
 	// Dedup check: compute key and check cache before dispatching to handlers
 	if ehf.dedupCache != nil {
-		key, ttl, shouldDedup := computeEventDedupKey(enrichedEvent)
+		key, ttl, shouldDedup := computeEventDedupKey(enrichedEvent, ehf.cfg.EnableCallStackTracing && ehf.cfg.EnableApplicationProfile)
 		if shouldDedup {
 			duplicate := ehf.dedupCache.CheckAndSet(key, ttl, enrichedEvent.DedupBucket)
 			if duplicate {

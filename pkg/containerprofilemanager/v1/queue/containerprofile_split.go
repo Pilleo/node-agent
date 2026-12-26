@@ -88,6 +88,11 @@ func splitProfile(p *v1beta1.ContainerProfile) (*v1beta1.ContainerProfile, *v1be
 		moveOneElement(&a.Spec, &b.Spec)
 	}
 
+	// Project only the CallStackSymbols referenced by each half's IdentifiedCallStacks
+	// so every split chunk remains referentially self-contained if a sibling is dropped.
+	a.Spec.CallStackSymbols = projectReferencedCallStackSymbols(a.Spec.IdentifiedCallStacks, p.Spec.CallStackSymbols)
+	b.Spec.CallStackSymbols = projectReferencedCallStackSymbols(b.Spec.IdentifiedCallStacks, p.Spec.CallStackSymbols)
+
 	a.Name, b.Name = freshOneTimeSlug(p.Name), freshOneTimeSlug(p.Name)
 
 	if !chainHalves(p, a, b) {
@@ -428,6 +433,33 @@ func sortedKeys(m map[string]v1beta1.RulePolicy) []string {
 	sort.Strings(keys)
 
 	return keys
+}
+
+// projectReferencedCallStackSymbols returns the subset of symbols referenced by
+// any StackFrame.FileID inside stacks, or nil when none are referenced.
+func projectReferencedCallStackSymbols(stacks []v1beta1.IdentifiedCallStack, all map[string]v1beta1.CallStackSymbol) map[string]v1beta1.CallStackSymbol {
+	if len(stacks) == 0 || len(all) == 0 {
+		return nil
+	}
+	var projected map[string]v1beta1.CallStackSymbol
+	var walk func(n v1beta1.CallStackNode)
+	walk = func(n v1beta1.CallStackNode) {
+		if n.Frame.FileID != "" {
+			if sym, ok := all[n.Frame.FileID]; ok {
+				if projected == nil {
+					projected = make(map[string]v1beta1.CallStackSymbol)
+				}
+				projected[n.Frame.FileID] = sym
+			}
+		}
+		for _, child := range n.Children {
+			walk(child)
+		}
+	}
+	for _, s := range stacks {
+		walk(s.CallStack.Root)
+	}
+	return projected
 }
 
 // stitchChunk returns a stand-in for a chunk that is being dropped: the same annotations

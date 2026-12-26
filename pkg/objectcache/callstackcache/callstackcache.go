@@ -32,50 +32,49 @@ func NewCallStackSearchTree() *CallStackSearchTree {
 	}
 }
 
-// AddCallStack adds a new identified call stack to the search tree
+// AddCallStack adds a new identified call stack to the search tree.
+// When stack.CallID already exists (for example, multiple IdentifiedCallStack
+// entries sharing a CallID under distinct Contexts), any new frame paths are
+// merged into the existing tree instead of being dropped.
 func (t *CallStackSearchTree) AddCallStack(stack v1beta1.IdentifiedCallStack) {
-	// If call stack already exists, skip
-	if _, ok := t.Roots[stack.CallID]; ok {
-		return
-	}
-
 	// Get all paths from the call stack
 	paths := getCallStackPaths(stack.CallStack)
 	if len(paths) == 0 {
 		return
 	}
 
-	// First create root from first path using the helper
-	firstPath := paths[0]
-	firstFrames := convertNodesToFrames(firstPath)
+	root, exists := t.Roots[stack.CallID]
+	startIdx := 0
+	if !exists {
+		firstFrames := convertNodesToFrames(paths[0])
+		root = t.buildBidirectionalTree(firstFrames)
+		t.Roots[stack.CallID] = root
+		t.PathsByCallID[stack.CallID] = [][]v1beta1.StackFrame{firstFrames}
+		t.ForwardTrie.Put(pathToKey(firstFrames), firstFrames)
+		startIdx = 1
+	}
 
-	root := t.buildBidirectionalTree(firstFrames)
-	t.Roots[stack.CallID] = root
-
-	// Store paths for this CallID
-	t.PathsByCallID[stack.CallID] = [][]v1beta1.StackFrame{firstFrames}
-
-	// Add first path to trie
-	key := pathToKey(firstFrames)
-	t.ForwardTrie.Put(key, firstFrames)
-
-	// Process remaining paths
-	for i := 1; i < len(paths); i++ {
-		path := paths[i]
-		frames := convertNodesToFrames(path)
+	// Process remaining paths (or all paths when merging into an existing CallID).
+	for i := startIdx; i < len(paths); i++ {
+		frames := convertNodesToFrames(paths[i])
+		key := pathToKey(frames)
+		if existing := t.ForwardTrie.Get(key); existing != nil && framesSlicesEqual(existing.([]v1beta1.StackFrame), frames) {
+			continue
+		}
 
 		// Add to paths by CallID and trie
 		t.PathsByCallID[stack.CallID] = append(t.PathsByCallID[stack.CallID], frames)
-		key = pathToKey(frames)
 		t.ForwardTrie.Put(key, frames)
 
 		// Merge into bidirectional tree
 		current := root
-
-		for j := 1; j < len(frames); j++ { // Start from 1 since we know root matches
+		jStart := 1
+		if !framesEqual(current.Frame, frames[0]) {
+			jStart = 0
+		}
+		for j := jStart; j < len(frames); j++ {
 			frame := frames[j]
 
-			// Try to find matching child
 			var found *BidirectionalNode
 			for _, child := range current.Children {
 				if framesEqual(child.Frame, frame) {
@@ -84,7 +83,6 @@ func (t *CallStackSearchTree) AddCallStack(stack v1beta1.IdentifiedCallStack) {
 				}
 			}
 
-			// If no matching child found, create new node
 			if found == nil {
 				newNode := &BidirectionalNode{
 					Frame:    frame,
@@ -98,6 +96,18 @@ func (t *CallStackSearchTree) AddCallStack(stack v1beta1.IdentifiedCallStack) {
 			}
 		}
 	}
+}
+
+func framesSlicesEqual(a, b []v1beta1.StackFrame) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if !framesEqual(a[i], b[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 // buildBidirectionalTree creates a tree with parent references

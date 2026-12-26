@@ -121,6 +121,8 @@ type Config struct {
 	DTop                           bool                                 `mapstructure:"dTop"`
 	DUnshare                       bool                                 `mapstructure:"dUnshare"`
 	EnableApplicationProfile       bool                                 `mapstructure:"applicationProfileServiceEnabled"`
+	EnableCallStackTracing         bool                                 `mapstructure:"callStackTracingEnabled"`
+	CallStackSymbolizers           string                               `mapstructure:"callStackSymbolizers"`
 	EnableEmbeddedSboms            bool                                 `mapstructure:"enableEmbeddedSBOMs"`
 	EnableFIM                      bool                                 `mapstructure:"fimEnabled"`
 	EnableFullPathTracing          bool                                 `mapstructure:"fullPathTracingEnabled"`
@@ -407,6 +409,43 @@ func (g SandboxPolicyGatewayConfig) Validate() error {
 	return nil
 }
 
+// NormalizeCallStackSymbolizers trims whitespace, drops empty entries,
+// validates each token against the allowed Inspektor Gadget ustack
+// symbolizers, deduplicates preserving order, and returns a canonical
+// comma-separated list safe to pass to ustack.Operator (which uses raw
+// strings.Split without trimming).
+func NormalizeCallStackSymbolizers(raw string) (string, error) {
+	allowed := map[string]struct{}{
+		"auto":             {},
+		"symtab":           {},
+		"debuginfod-cache": {},
+	}
+	tokens := strings.Split(raw, ",")
+	seen := make(map[string]struct{}, len(tokens))
+	out := make([]string, 0, len(tokens))
+	for _, tok := range tokens {
+		name := strings.TrimSpace(tok)
+		if name == "" {
+			continue
+		}
+		if _, ok := allowed[name]; !ok {
+			return "", fmt.Errorf("invalid callStackSymbolizers entry %q (allowed: auto, symtab, debuginfod-cache)", name)
+		}
+		if _, dup := seen[name]; dup {
+			continue
+		}
+		seen[name] = struct{}{}
+		out = append(out, name)
+	}
+	if len(out) == 0 {
+		return "", fmt.Errorf("callStackSymbolizers must specify at least one symbolizer when callStackTracingEnabled is true")
+	}
+	if _, hasAuto := seen["auto"]; hasAuto && len(out) > 1 {
+		return "", fmt.Errorf("invalid callStackSymbolizers %q: \"auto\" cannot be combined with other symbolizers", raw)
+	}
+	return strings.Join(out, ","), nil
+}
+
 // checkCIDROrIP accepts a CIDR or an IP address without a zone: the gateway
 // limit matches addresses, not interfaces.
 func checkCIDROrIP(s string) error {
@@ -506,6 +545,11 @@ func LoadConfigOptional(path string, errNotFound bool) (Config, error) {
 	viper.SetDefault("sandboxPolicyFileWriteActivity::maxFilesPerDirectory", 20)
 	viper.SetDefault("sandboxPolicyFileWriteActivity::maxContainersPerHour", 250)
 	viper.SetDefault("fullPathTracingEnabled", true)
+	viper.SetDefault("callStackTracingEnabled", false)
+	// trace_open is currently a tracepoint gadget (gadget_get_user_stack_from_tracepoint)
+	// supporting symtab out-of-the-box; otel-ebpf-profiler stays opt-in until tracepoint
+	// OTel trampoline support lands in inspektor-gadget.
+	viper.SetDefault("callStackSymbolizers", "symtab")
 	// 0 keeps the trace_open gadget default. A registered key also lets the
 	// OPENEVENTSBUFFERBYTES environment variable set it without a config.json entry.
 	viper.SetDefault("openEventsBufferBytes", 0)
@@ -680,6 +724,14 @@ func LoadConfigOptional(path string, errNotFound bool) (Config, error) {
 		config.SeccompProfileBackend != SeccompBackendCRD {
 		return Config{}, fmt.Errorf("invalid seccompProfileBackend value: %q (must be %q or %q)",
 			config.SeccompProfileBackend, SeccompBackendStorage, SeccompBackendCRD)
+	}
+
+	if config.EnableCallStackTracing {
+		normalized, err := NormalizeCallStackSymbolizers(config.CallStackSymbolizers)
+		if err != nil {
+			return Config{}, err
+		}
+		config.CallStackSymbolizers = normalized
 	}
 
 	// High-volume security testing (DAST): a single master switch that bypasses ALL sensor-side suppression.

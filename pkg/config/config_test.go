@@ -74,6 +74,7 @@ func TestLoadConfig(t *testing.T) {
 				EnableSeccomp:                  false,
 				SeccompProfileBackend:          "storage",
 				EnablePartialProfileGeneration: true,
+				CallStackSymbolizers:           "symtab",
 				Exporters: exporters.ExportersConfig{
 					SyslogExporter: "http://syslog.kubescape.svc.cluster.local:514",
 					StdoutExporter: &b,

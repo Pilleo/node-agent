@@ -708,6 +708,31 @@ func (e *DatasourceEvent) GetPath() string {
 	return utils.NormalizePath(path)
 }
 
+// GetUserStackSymbols returns the leaf-first user stack frames populated by
+// Inspektor Gadget's ustack operator ("; "-delimited in ustack.symbols), or nil
+// when absent or empty.
+func (e *DatasourceEvent) GetUserStackSymbols() []string {
+	acc := e.localFieldAccessor("ustack.symbols")
+	if acc == nil {
+		return nil
+	}
+	raw, err := acc.String(e.Data)
+	if err != nil || raw == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ";")
+	frames := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if frame := strings.TrimSpace(p); frame != "" {
+			frames = append(frames, frame)
+		}
+	}
+	if len(frames) == 0 {
+		return nil
+	}
+	return frames
+}
+
 func (e *DatasourceEvent) GetPcomm() string {
 	switch e.EventType {
 	case utils.SyscallEventType:

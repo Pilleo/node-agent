@@ -61,6 +61,7 @@ type containerData struct {
 	opens                *maps.SafeMap[string, mapset.Set[string]]           // Map of opens, key is file path
 	rulePolicies         *maps.SafeMap[string, *v1beta1.RulePolicy]          // Map of rule policies, key is rule ID
 	callStacks           *maps.SafeMap[string, *v1beta1.IdentifiedCallStack] // Map of callstacks, key is SHA256 hash
+	callStackSymbols     *maps.SafeMap[string, v1beta1.CallStackSymbol]      // Map of normalized runtime symbols, key is "sym:<32-hex>"
 	networks             mapset.Set[NetworkEvent]                            // Union used for deduplication and interval/final retries.
 	activeNetworks       mapset.Set[NetworkEvent]                            // Newly collected observations since the last flush.
 	networkFlushForSize  bool                                                // Size-triggered saves visit only activeNetworks.
