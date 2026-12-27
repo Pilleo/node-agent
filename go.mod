@@ -524,3 +524,5 @@ replace github.com/anchore/syft => github.com/kubescape/syft v1.55.0-ks.3
 // Carried over from the inspektor-gadget fork go.mod (replaces do not
 // propagate to dependents); keep in sync with it.
 replace github.com/cilium/ebpf => github.com/matthyx/ebpf v0.0.0-20261202160929-072c8ca4121e
+
+replace github.com/kubescape/storage => github.com/Pilleo/storage v0.0.0-20261227140430-362fcdde04b4
